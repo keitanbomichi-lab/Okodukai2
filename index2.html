@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>お小遣い精算</title>
+
+  <!-- iOS PWA (ホーム画面追加) 設定 -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="お小遣い精算" />
+  <meta name="theme-color" content="#2563eb" />
+
+  <!-- アプリアイコン (SVGデータURI) -->
+  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%233b82f6'/%3E%3Cstop offset='100%25' stop-color='%231d4ed8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='512' height='512' rx='112' fill='url(%23g)'/%3E%3Ccircle cx='256' cy='256' r='150' fill='%23fbbf24'/%3E%3Ccircle cx='256' cy='256' r='124' fill='none' stroke='%23f59e0b' stroke-width='10'/%3E%3Ctext x='256' y='315' font-family='sans-serif' font-size='180' font-weight='bold' fill='%23ffffff' text-anchor='middle'%3E%C2%A5%3C/text%3E%3C/svg%3E" />
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    * {
+      -webkit-tap-highlight-color: transparent;
+      box-sizing: border-box;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+      background-color: #f1f5f9;
+      color: #0f172a;
+      padding-top: env(safe-area-inset-top);
+      padding-bottom: calc(env(safe-area-inset-bottom) + 92px);
+      overscroll-behavior-y: none;
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    input[type="number"]::-webkit-inner-spin-button,
+    input[type="number"]::-webkit-outer-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+    .modal-backdrop {
+      animation: fadeIn 0.16s ease-out;
+    }
+    .modal-sheet {
+      animation: slideUp 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+    @keyframes slideUp {
+      from { transform: translateY(100%); }
+      to { transform: translateY(0); }
+    }
+  </style>
+</head>
+<body class="antialiased select-none">
+
+  <!-- ヘッダー -->
+  <header class="sticky top-0 z-20 bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-4 py-3 flex items-center justify-between">
+    <div class="flex items-center gap-2.5">
+      <div class="w-8 h-8 rounded-xl bg-blue-600 flex items-center justify-center text-white font-bold shadow-sm">
+        ¥
+      </div>
+      <div>
+        <h1 class="text-base font-bold leading-tight text-slate-900">お小遣い＆立替精算</h1>
+        <p class="text-[11px] text-slate-500">週末締め・母への請求管理</p>
+      </div>
+    </div>
+    <button onclick="openWeeklyModal()" class="text-xs font-bold text-blue-600 bg-blue-50 hover:bg-blue-100 active:scale-95 transition px-3 py-1.5 rounded-full flex items-center gap-1">
+      <span>週基準 ¥<span id="headerWeeklyAllowance">2,500</span></span>
+      <span>✎</span>
+    </button>
+  </header>
+
+  <main class="max-w-md mx-auto px-4 pt-4 space-y-4">
+
+    <!-- ① 母 → 父 週末請求カード -->
+    <section class="bg-gradient-to-br from-blue-600 to-indigo-700 rounded-3xl p-5 text-white shadow-lg shadow-blue-600/20">
+      <div class="flex items-center justify-between mb-1">
+        <span class="text-xs font-semibold uppercase tracking-wider text-blue-100 bg-white/15 px-2.5 py-0.5 rounded-full">
+          週末請求：母 → 父
+        </span>
+        <div class="flex items-center gap-1 bg-white/15 rounded-full px-2 py-0.5">
+          <button onclick="changeBillingWeeks(-1)" class="w-6 h-6 flex items-center justify-center rounded-full hover:bg-white/20 active:scale-90 font-bold text-sm">−</button>
+          <span class="text-xs font-bold px-1 tabular-nums"><span id="billingWeeksDisplay">1</span>週分</span>
+          <button onclick="changeBillingWeeks(1)" class="w-6 h-6 flex items-center justify-center rounded-full hover:bg-white/20 active:scale-90 font-bold text-sm">＋</button>
+        </div>
+      </div>
+
+      <div class="mt-2 flex items-baseline justify-between">
+        <div>
+          <p class="text-xs text-blue-100 mb-0.5">母に請求する合計金額</p>
+          <p class="text-4xl font-extrabold tracking-tight tabular-nums" id="motherBillTotal">¥2,500</p>
+        </div>
+      </div>
+
+      <!-- 内訳ボックス -->
+      <div class="mt-4 bg-black/15 rounded-2xl p-3 space-y-1.5 text-xs">
+        <div class="flex justify-between items-center text-blue-50">
+          <span>お小遣い定額（¥<span id="billBaseUnit">2,500</span> × <span id="billWeeksLabel">1</span>週）</span>
+          <span class="font-bold tabular-nums" id="billAllowanceSub">¥2,500</span>
+        </div>
+        <div class="flex justify-between items-center text-amber-200">
+          <span>＋ 学校必要経費（父の立替分）</span>
+          <span class="font-bold tabular-nums" id="billSchoolSub">¥0</span>
+        </div>
+        <div class="pt-1.5 border-t border-white/15 flex justify-between items-center text-[11px] text-blue-200">
+          <span>※今週の前借り（¥<span id="billAdvanceNote">0</span>）はお小遣い枠内のため加算なし</span>
+        </div>
+      </div>
+
+      <!-- アクションボタン -->
+      <div class="mt-4 grid grid-cols-2 gap-2.5">
+        <button onclick="copyLineSummary()" class="bg-white text-blue-700 font-bold text-xs py-3 px-3 rounded-xl shadow-sm active:scale-95 transition flex items-center justify-center gap-1.5">
+          <span>📋</span>
+          <span>LINE用コピー</span>
+        </button>
+        <button onclick="openSettleModal()" class="bg-blue-500/40 hover:bg-blue-500/50 border border-white/30 text-white font-bold text-xs py-3 px-3 rounded-xl active:scale-95 transition flex items-center justify-center gap-1.5">
+          <span>✅</span>
+          <span>週末精算して次週へ</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- ② 父 → 娘 週末のお小遣い調整カード -->
+    <section class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200/70">
+      <div class="flex items-center justify-between mb-3">
+        <div class="flex items-center gap-2">
+          <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+          <h2 class="text-sm font-bold text-slate-800">娘のお小遣い調整（父 → 娘）</h2>
+        </div>
+        <button onclick="openWeeklyModal()" class="text-[11px] font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 px-2.5 py-1 rounded-lg transition">
+          基準額変更
+        </button>
+      </div>
+
+      <!-- 3ステップ計算フロー -->
+      <div class="bg-slate-50 rounded-2xl p-3.5 border border-slate-200/60 space-y-2.5">
+        <div class="flex justify-between items-center text-xs">
+          <span class="text-slate-500">1. 今週のお小遣い定額</span>
+          <span class="font-bold text-slate-800 tabular-nums" id="daughterWeeklyBase">¥2,500</span>
+        </div>
+        <div class="flex justify-between items-center text-xs">
+          <span class="text-rose-600 font-medium">2. 今週渡した前借り（差し引き）</span>
+          <span class="font-bold text-rose-600 tabular-nums" id="daughterAdvanceTotal">− ¥0</span>
+        </div>
+        <div class="pt-2.5 border-t border-slate-200 flex justify-between items-center">
+          <div>
+            <span class="text-xs font-bold text-slate-700 block">3. 週末に娘へ渡す残り金額</span>
+            <span class="text-[10px] text-slate-400" id="carryOverHint">定額 − 前借り ＝ 手渡し額</span>
+          </div>
+          <span class="text-2xl font-extrabold text-emerald-600 tabular-nums" id="daughterRemainingPayout">¥2,500</span>
+        </div>
+      </div>
+
+      <!-- 週中渡し済みサマリー -->
+      <div class="mt-3 flex items-center justify-between text-[11px] text-slate-500 px-1">
+        <span>週中に父が渡した計（前借り＋学校経費）:</span>
+        <span class="font-bold text-slate-700 tabular-nums" id="midweekFatherPaid">¥0</span>
+      </div>
+    </section>
+
+    <!-- ③ 今週のやり取り履歴 -->
+    <section class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200/70">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-sm font-bold text-slate-800">今週の記録（前借り・学校経費）</h2>
+        <span class="text-[11px] text-slate-400" id="txCountLabel">0件</span>
+      </div>
+
+      <div id="transactionList" class="space-y-2.5">
+        <!-- JSで描画 -->
+      </div>
+    </section>
+
+    <!-- 過去の精算履歴（折りたたみ） -->
+    <section class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200/70">
+      <button onclick="toggleHistory()" class="w-full flex items-center justify-between text-left">
+        <span class="text-xs font-bold text-slate-600">過去の精算履歴（<span id="pastHistoryCount">0</span>件）</span>
+        <span id="historyChevron" class="text-slate-400 text-xs transition-transform">▼</span>
+      </button>
+      <div id="pastHistoryList" class="hidden mt-3 pt-3 border-t border-slate-100 space-y-2">
+        <!-- JSで描画 -->
+      </div>
+    </section>
+
+  </main>
+
+  <!-- 下部固定アクションバー（片手操作用） -->
+  <div class="fixed bottom-0 inset-x-0 z-20 bg-white/95 backdrop-blur-md border-t border-slate-200 px-4 pt-2.5 pb-[calc(env(safe-area-inset-bottom)+10px)]">
+    <div class="max-w-md mx-auto grid grid-cols-2 gap-3">
+      <button onclick="openAddModal('advance')" class="bg-rose-500 hover:bg-rose-600 active:scale-95 transition text-white font-bold py-3.5 px-3 rounded-2xl shadow-md shadow-rose-500/20 flex flex-col items-center justify-center leading-tight">
+        <span class="text-xs font-extrabold">＋ お小遣い前借り</span>
+        <span class="text-[10px] text-rose-100 mt-0.5">週末のお小遣いから相殺</span>
+      </button>
+      <button onclick="openAddModal('school')" class="bg-amber-500 hover:bg-amber-600 active:scale-95 transition text-white font-bold py-3.5 px-3 rounded-2xl shadow-md shadow-amber-500/20 flex flex-col items-center justify-center leading-tight">
+        <span class="text-xs font-extrabold">＋ 学校必要経費</span>
+        <span class="text-[10px] text-amber-100 mt-0.5">お小遣い外・母へ請求加算</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- モーダル1：金額入力（前借り / 学校経費） -->
+  <div id="addModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end justify-center modal-backdrop" onclick="closeModalOnBackdrop(event, 'addModal')">
+    <div class="bg-white w-full max-w-md rounded-t-3xl p-6 pb-[calc(env(safe-area-inset-bottom)+24px)] modal-sheet">
+      <div class="flex items-center justify-between mb-4">
+        <div class="flex items-center gap-2">
+          <span id="addModalBadge" class="w-3 h-3 rounded-full bg-rose-500"></span>
+          <h3 id="addModalTitle" class="text-base font-bold text-slate-900">お小遣い前借りを記録</h3>
+        </div>
+        <button onclick="closeModal('addModal')" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center font-bold">✕</button>
+      </div>
+
+      <p id="addModalDesc" class="text-xs text-slate-500 mb-4">
+        父が娘に前渡しした金額を記録します。週末のお小遣い定額から差し引かれます。
+      </p>
+
+      <!-- クイック金額ボタン -->
+      <div class="grid grid-cols-4 gap-2 mb-3">
+        <button type="button" onclick="addQuickAmount(100)" class="py-2 bg-slate-100 hover:bg-slate-200 active:scale-95 rounded-xl text-xs font-bold text-slate-700">+100円</button>
+        <button type="button" onclick="addQuickAmount(300)" class="py-2 bg-slate-100 hover:bg-slate-200 active:scale-95 rounded-xl text-xs font-bold text-slate-700">+300円</button>
+        <button type="button" onclick="addQuickAmount(500)" class="py-2 bg-slate-100 hover:bg-slate-200 active:scale-95 rounded-xl text-xs font-bold text-slate-700">+500円</button>
+        <button type="button" onclick="addQuickAmount(1000)" class="py-2 bg-slate-100 hover:bg-slate-200 active:scale-95 rounded-xl text-xs font-bold text-slate-700">+1,000円</button>
+      </div>
+
+      <div class="space-y-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">金額（円）</label>
+          <div class="relative">
+            <span class="absolute left-4 top-1/2 -translate-y-1/2 text-xl font-bold text-slate-400">¥</span>
+            <input id="txAmountInput" type="number" inputmode="numeric" placeholder="0" class="w-full bg-slate-50 border border-slate-200 rounded-2xl py-3.5 pl-10 pr-4 text-2xl font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 tabular-nums" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">メモ（任意）</label>
+          <input id="txMemoInput" type="text" placeholder="例：文房具代、友達と遊ぶお金 など" class="w-full bg-slate-50 border border-slate-200 rounded-2xl py-3 px-4 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+      </div>
+
+      <button id="addModalSubmitBtn" onclick="saveTransaction()" class="mt-5 w-full bg-rose-500 text-white font-bold py-3.5 rounded-2xl shadow-md active:scale-95 transition text-sm">
+        記録する
+      </button>
+    </div>
+  </div>
+
+  <!-- モーダル2：週基準お小遣い額の変更 -->
+  <div id="weeklyModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end justify-center modal-backdrop" onclick="closeModalOnBackdrop(event, 'weeklyModal')">
+    <div class="bg-white w-full max-w-md rounded-t-3xl p-6 pb-[calc(env(safe-area-inset-bottom)+24px)] modal-sheet">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-base font-bold text-slate-900">毎週のお小遣い定額を変更</h3>
+        <button onclick="closeModal('weeklyModal')" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center font-bold">✕</button>
+      </div>
+      <p class="text-xs text-slate-500 mb-4">毎週末の基準となるお小遣い金額を設定します。</p>
+
+      <div class="grid grid-cols-5 gap-1.5 mb-3">
+        <button type="button" onclick="setWeeklyPreset(1000)" class="py-2 bg-slate-100 hover:bg-blue-50 hover:text-blue-600 rounded-xl text-xs font-bold text-slate-700">1,000</button>
+        <button type="button" onclick="setWeeklyPreset(1500)" class="py-2 bg-slate-100 hover:bg-blue-50 hover:text-blue-600 rounded-xl text-xs font-bold text-slate-700">1,500</button>
+        <button type="button" onclick="setWeeklyPreset(2000)" class="py-2 bg-slate-100 hover:bg-blue-50 hover:text-blue-600 rounded-xl text-xs font-bold text-slate-700">2,000</button>
+        <button type="button" onclick="setWeeklyPreset(2500)" class="py-2 bg-blue-50 text-blue-600 border border-blue-200 rounded-xl text-xs font-bold">2,500</button>
+        <button type="button" onclick="setWeeklyPreset(3000)" class="py-2 bg-slate-100 hover:bg-blue-50 hover:text-blue-600 rounded-xl text-xs font-bold text-slate-700">3,000</button>
+      </div>
+
+      <div class="relative mb-5">
+        <span class="absolute left-4 top-1/2 -translate-y-1/2 text-xl font-bold text-slate-400">¥</span>
+        <input id="weeklyAmountInput" type="number" inputmode="numeric" class="w-full bg-slate-50 border border-slate-200 rounded-2xl py-3.5 pl-10 pr-4 text-2xl font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 tabular-nums" />
+      </div>
+
+      <button onclick="saveWeeklyAllowance()" class="w-full bg-blue-600 text-white font-bold py-3.5 rounded-2xl shadow-md active:scale-95 transition text-sm">
+        この金額で保存する
+      </button>
+    </div>
+  </div>
+
+  <!-- モーダル3：週末精算確認 -->
+  <div id="settleModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end justify-center modal-backdrop" onclick="closeModalOnBackdrop(event, 'settleModal')">
+    <div class="bg-white w-full max-w-md rounded-t-3xl p-6 pb-[calc(env(safe-area-inset-bottom)+24px)] modal-sheet">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-base font-bold text-slate-900">週末精算を完了して次週へ</h3>
+        <button onclick="closeModal('settleModal')" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center font-bold">✕</button>
+      </div>
+
+      <div class="bg-slate-50 rounded-2xl p-4 space-y-2.5 text-xs mb-4 border border-slate-200/70">
+        <div class="flex justify-between">
+          <span class="text-slate-600">母 → 父 への請求合計</span>
+          <span class="font-extrabold text-blue-600 text-sm tabular-nums" id="settleModalMotherBill">¥2,500</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-600">週末に娘へ渡す残りお小遣い</span>
+          <span class="font-extrabold text-emerald-600 text-sm tabular-nums" id="settleModalDaughterPay">¥2,500</span>
+        </div>
+        <div id="settleCarryOverBox" class="hidden pt-2 border-t border-slate-200 text-rose-600 font-bold">
+          ※前借りが基準額を超えているため、超過分 ¥<span id="settleCarryOverAmount">0</span> は次週の前借りとして引き継ぎます。
+        </div>
+      </div>
+
+      <p class="text-xs text-slate-500 mb-5 leading-relaxed">
+        今週の記録を履歴に保存し、次週（1週分）の計算へリセットします。LINE用コピーがまだの場合は先にコピーしておくのがおすすめです。
+      </p>
+
+      <div class="grid grid-cols-2 gap-2.5">
+        <button onclick="copyLineSummary()" class="bg-slate-100 text-slate-700 font-bold py-3.5 rounded-2xl text-xs active:scale-95 transition">
+          📋 先にLINE用コピー
+        </button>
+        <button onclick="confirmSettlement()" class="bg-blue-600 text-white font-bold py-3.5 rounded-2xl text-xs shadow-md active:scale-95 transition">
+          ✅ 精算完了して次週へ
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- トースト通知 -->
+  <div id="toast" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 bg-slate-900/90 text-white text-xs font-bold px-4 py-2.5 rounded-full shadow-lg opacity-0 pointer-events-none transition-opacity duration-200">
+    コピーしました
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'okozukai_app_state_v2';
+
+    const defaultState = {
+      weeklyAllowance: 2500,
+      billingWeeks: 1,
+      transactions: [],
+      settlementHistory: []
+    };
+
+    let state = loadState();
+    let currentModalType = 'advance';
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          return { ...defaultState, ...JSON.parse(raw) };
+        }
+      } catch (e) {
+        console.error(e);
+      }
+      return { ...defaultState };
+    }
+
+    function saveState() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      render();
+    }
+
+    function formatYen(num) {
+      return '¥' + Number(num).toLocaleString('ja-JP');
+    }
+
+    function getCalculations() {
+      const allowanceTotal = state.weeklyAllowance * state.billingWeeks;
+      let advanceTotal = 0;
+      let schoolTotal = 0;
+
+      state.transactions.forEach(tx => {
+        if (tx.type === 'advance') advanceTotal += tx.amount;
+        if (tx.type === 'school') schoolTotal += tx.amount;
+      });
+
+      const motherBillTotal = allowanceTotal + schoolTotal;
+      const rawRemaining = allowanceTotal - advanceTotal;
+      const daughterRemainingPayout = Math.max(0, rawRemaining);
+      const carryOverNextWeek = rawRemaining < 0 ? Math.abs(rawRemaining) : 0;
+      const midweekFatherPaid = advanceTotal + schoolTotal;
+
+      return {
+        allowanceTotal,
+        advanceTotal,
+        schoolTotal,
+        motherBillTotal,
+        daughterRemainingPayout,
+        carryOverNextWeek,
+        midweekFatherPaid
+      };
+    }
+
+    function render() {
+      const calc = getCalculations();
+
+      // ヘッダー
+      document.getElementById('headerWeeklyAllowance').textContent = state.weeklyAllowance.toLocaleString('ja-JP');
+
+      // 母請求カード
+      document.getElementById('billingWeeksDisplay').textContent = state.billingWeeks;
+      document.getElementById('motherBillTotal').textContent = formatYen(calc.motherBillTotal);
+      document.getElementById('billBaseUnit').textContent = state.weeklyAllowance.toLocaleString('ja-JP');
+      document.getElementById('billWeeksLabel').textContent = state.billingWeeks;
+      document.getElementById('billAllowanceSub').textContent = formatYen(calc.allowanceTotal);
+      document.getElementById('billSchoolSub').textContent = formatYen(calc.schoolTotal);
+      document.getElementById('billAdvanceNote').textContent = calc.advanceTotal.toLocaleString('ja-JP');
+
+      // 娘お小遣い調整カード
+      document.getElementById('daughterWeeklyBase').textContent = formatYen(calc.allowanceTotal);
+      document.getElementById('daughterAdvanceTotal').textContent = '− ' + formatYen(calc.advanceTotal);
+      document.getElementById('daughterRemainingPayout').textContent = formatYen(calc.daughterRemainingPayout);
+      document.getElementById('midweekFatherPaid').textContent = formatYen(calc.midweekFatherPaid);
+
+      const carryHint = document.getElementById('carryOverHint');
+      if (calc.carryOverNextWeek > 0) {
+        carryHint.textContent = `※前借り超過分 ${formatYen(calc.carryOverNextWeek)} は次週へ繰越`;
+        carryHint.className = 'text-[10px] text-rose-600 font-bold';
+      } else {
+        carryHint.textContent = '定額 − 前借り ＝ 週末に手渡す額';
+        carryHint.className = 'text-[10px] text-slate-400';
+      }
+
+      // 今週の履歴リスト
+      const listEl = document.getElementById('transactionList');
+      document.getElementById('txCountLabel').textContent = `${state.transactions.length}件`;
+
+      if (state.transactions.length === 0) {
+        listEl.innerHTML = `
+          <div class="text-center py-6 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+            <p class="text-xs text-slate-400">今週の前借り・学校経費はまだありません</p>
+            <p class="text-[11px] text-slate-400 mt-1">下のボタンから記録できます</p>
+          </div>
+        `;
+      } else {
+        listEl.innerHTML = state.transactions.slice().reverse().map(tx => {
+          const isAdvance = tx.type === 'advance';
+          const badgeClass = isAdvance
+            ? 'bg-rose-50 text-rose-600 border-rose-200'
+            : 'bg-amber-50 text-amber-700 border-amber-200';
+          const badgeLabel = isAdvance ? '前借り' : '学校経費';
+          const amountColor = isAdvance ? 'text-rose-600' : 'text-amber-600';
+
+          return `
+            <div class="flex items-center justify-between bg-slate-50 rounded-2xl p-3 border border-slate-100">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded-md border shrink-0 ${badgeClass}">
+                  ${badgeLabel}
+                </span>
+                <div class="min-w-0">
+                  <p class="text-xs font-bold text-slate-800 truncate">${escapeHtml(tx.memo || (isAdvance ? 'お小遣い前借り' : '学校必要経費'))}</p>
+                  <p class="text-[10px] text-slate-400">${tx.date}</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0 ml-2">
+                <span class="text-sm font-extrabold tabular-nums ${amountColor}">${formatYen(tx.amount)}</span>
+                <button onclick="deleteTransaction('${tx.id}')" class="w-6 h-6 rounded-full text-slate-300 hover:text-rose-500 hover:bg-rose-50 flex items-center justify-center text-xs transition" title="削除">✕</button>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      // 過去の精算履歴
+      document.getElementById('pastHistoryCount').textContent = state.settlementHistory.length;
+      const pastEl = document.getElementById('pastHistoryList');
+      if (state.settlementHistory.length === 0) {
+        pastEl.innerHTML = `<p class="text-xs text-slate-400 text-center py-2">過去の精算履歴はまだありません</p>`;
+      } else {
+        pastEl.innerHTML = state.settlementHistory.slice().reverse().map(h => `
+          <div class="bg-slate-50 rounded-xl p-3 text-xs space-y-1">
+            <div class="flex justify-between font-bold text-slate-700">
+              <span>${h.settledAt} 精算（${h.weeks}週分）</span>
+              <span class="text-blue-600 tabular-nums">請求 ${formatYen(h.motherBill)}</span>
+            </div>
+            <div class="flex justify-between text-[11px] text-slate-500">
+              <span>お小遣い ${formatYen(h.allowance)} / 学校経費 ${formatYen(h.school)}</span>
+              <span>前借り ${formatYen(h.advance)}</span>
+            </div>
+          </div>
+        `).join('');
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function changeBillingWeeks(delta) {
+      const next = state.billingWeeks + delta;
+      if (next >= 1 && next <= 8) {
+        state.billingWeeks = next;
+        saveState();
+      }
+    }
+
+    function openAddModal(type) {
+      currentModalType = type;
+      const isAdvance = type === 'advance';
+
+      document.getElementById('addModalBadge').className = `w-3 h-3 rounded-full ${isAdvance ? 'bg-rose-500' : 'bg-amber-500'}`;
+      document.getElementById('addModalTitle').textContent = isAdvance ? 'お小遣い前借りを記録' : '学校必要経費を記録';
+      document.getElementById('addModalDesc').textContent = isAdvance
+        ? '父が娘に前渡しした金額です。週末のお小遣い定額から差し引かれます（母への請求は定額のままです）。'
+        : 'お小遣いとは別枠の学校経費です。週末に母への請求額へ加算されます。';
+
+      const btn = document.getElementById('addModalSubmitBtn');
+      btn.className = `mt-5 w-full ${isAdvance ? 'bg-rose-500' : 'bg-amber-500'} text-white font-bold py-3.5 rounded-2xl shadow-md active:scale-95 transition text-sm`;
+
+      document.getElementById('txAmountInput').value = '';
+      document.getElementById('txMemoInput').value = '';
+      document.getElementById('addModal').classList.remove('hidden');
+      setTimeout(() => document.getElementById('txAmountInput').focus(), 100);
+    }
+
+    function addQuickAmount(val) {
+      const input = document.getElementById('txAmountInput');
+      const current = parseInt(input.value, 10) || 0;
+      input.value = current + val;
+    }
+
+    function saveTransaction() {
+      const amount = parseInt(document.getElementById('txAmountInput').value, 10);
+      if (!amount || amount <= 0) {
+        showToast('金額を入力してください');
+        return;
+      }
+      const memo = document.getElementById('txMemoInput').value.trim();
+      const now = new Date();
+      const dateStr = `${now.getMonth() + 1}/${now.getDate()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+      state.transactions.push({
+        id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+        type: currentModalType,
+        amount,
+        memo,
+        date: dateStr
+      });
+
+      closeModal('addModal');
+      saveState();
+      showToast('記録しました');
+    }
+
+    function deleteTransaction(id) {
+      state.transactions = state.transactions.filter(t => t.id !== id);
+      saveState();
+      showToast('削除しました');
+    }
+
+    function openWeeklyModal() {
+      document.getElementById('weeklyAmountInput').value = state.weeklyAllowance;
+      document.getElementById('weeklyModal').classList.remove('hidden');
+    }
+
+    function setWeeklyPreset(val) {
+      document.getElementById('weeklyAmountInput').value = val;
+    }
+
+    function saveWeeklyAllowance() {
+      const val = parseInt(document.getElementById('weeklyAmountInput').value, 10);
+      if (isNaN(val) || val < 0) {
+        showToast('正しい金額を入力してください');
+        return;
+      }
+      state.weeklyAllowance = val;
+      closeModal('weeklyModal');
+      saveState();
+      showToast(`週基準を ${formatYen(val)} に変更しました`);
+    }
+
+    function openSettleModal() {
+      const calc = getCalculations();
+      document.getElementById('settleModalMotherBill').textContent = formatYen(calc.motherBillTotal);
+      document.getElementById('settleModalDaughterPay').textContent = formatYen(calc.daughterRemainingPayout);
+
+      const carryBox = document.getElementById('settleCarryOverBox');
+      if (calc.carryOverNextWeek > 0) {
+        document.getElementById('settleCarryOverAmount').textContent = calc.carryOverNextWeek.toLocaleString('ja-JP');
+        carryBox.classList.remove('hidden');
+      } else {
+        carryBox.classList.add('hidden');
+      }
+
+      document.getElementById('settleModal').classList.remove('hidden');
+    }
+
+    function confirmSettlement() {
+      const calc = getCalculations();
+      const now = new Date();
+      const settledAt = `${now.getFullYear()}/${now.getMonth() + 1}/${now.getDate()}`;
+
+      state.settlementHistory.push({
+        settledAt,
+        weeks: state.billingWeeks,
+        allowance: calc.allowanceTotal,
+        school: calc.schoolTotal,
+        advance: calc.advanceTotal,
+        motherBill: calc.motherBillTotal
+      });
+
+      // 次週用にリセット（超過前借りがあれば引き継ぎ）
+      state.billingWeeks = 1;
+      state.transactions = [];
+
+      if (calc.carryOverNextWeek > 0) {
+        state.transactions.push({
+          id: Date.now().toString(36),
+          type: 'advance',
+          amount: calc.carryOverNextWeek,
+          memo: '前週からの前借り繰越分',
+          date: `${now.getMonth() + 1}/${now.getDate()} 繰越`
+        });
+      }
+
+      closeModal('settleModal');
+      saveState();
+      showToast('週末精算を完了しました');
+    }
+
+    function copyLineSummary() {
+      const calc = getCalculations();
+      const now = new Date();
+      const today = `${now.getMonth() + 1}/${now.getDate()}`;
+
+      const schoolItems = state.transactions.filter(t => t.type === 'school');
+      const advanceItems = state.transactions.filter(t => t.type === 'advance');
+
+      let lines = [
+        `【今週のお小遣い・立替精算】(${today})`,
+        `■ 母 → 父 請求合計：${formatYen(calc.motherBillTotal)}`,
+        `・お小遣い定額（${state.billingWeeks}週分）：${formatYen(calc.allowanceTotal)}`,
+        `・学校必要経費（立替）：${formatYen(calc.schoolTotal)}`
+      ];
+
+      if (schoolItems.length > 0) {
+        schoolItems.forEach(item => {
+          lines.push(` └ ${item.memo || '学校経費'}：${formatYen(item.amount)}`);
+        });
+      }
+
+      lines.push('');
+      lines.push(`（参考：娘への渡し内訳）`);
+      lines.push(`・今週の前借り計：${formatYen(calc.advanceTotal)}`);
+      if (advanceItems.length > 0) {
+        advanceItems.forEach(item => {
+          lines.push(` └ ${item.memo || '前借り'}：${formatYen(item.amount)}`);
+        });
+      }
+      lines.push(`・週末手渡し残り：${formatYen(calc.daughterRemainingPayout)}`);
+
+      const text = lines.join('\n');
+
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => {
+          showToast('LINE用テキストをコピーしました！');
+        }).catch(() => fallbackCopy(text));
+      } else {
+        fallbackCopy(text);
+      }
+    }
+
+    function fallbackCopy(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      showToast('LINE用テキストをコピーしました！');
+    }
+
+    function toggleHistory() {
+      const list = document.getElementById('pastHistoryList');
+      const chev = document.getElementById('historyChevron');
+      const isHidden = list.classList.contains('hidden');
+      list.classList.toggle('hidden');
+      chev.style.transform = isHidden ? 'rotate(180deg)' : 'rotate(0deg)';
+    }
+
+    function closeModal(id) {
+      document.getElementById(id).classList.add('hidden');
+    }
+
+    function closeModalOnBackdrop(e, id) {
+      if (e.target.id === id) {
+        closeModal(id);
+      }
+    }
+
+    let toastTimer;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('opacity-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.classList.add('opacity-0');
+      }, 2200);
+    }
+
+    // 初期描画
+    render();
+  </script>
+</body>
+</html>
